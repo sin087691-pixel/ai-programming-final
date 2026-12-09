@@ -2,11 +2,7 @@
 """기록 CSV 를 읽어 분류별로 묶어 보는 프로그램.
 
 실행
-    python3 main.py
-
-주의
-    이 코드는 어딘가 고장나 있습니다. 어디가 왜 고장났는지 찾는 것이
-    13주차의 첫 번째 일입니다. 고치기 전에 「명세」부터 복원하세요.
+    python main.py
 """
 import csv
 
@@ -20,96 +16,80 @@ import config
 }
 
 
+def 읽기(경로):
+    """CSV 파일을 읽어 사전 목록으로 돌려준다. 파일이 없으면 알리고 빈 목록."""
+    try:
+        with open(경로, encoding="utf-8-sig") as f:
+            return list(csv.DictReader(f, skipinitialspace=True))
+    except FileNotFoundError:
+        print("파일을 찾을 수 없습니다: %s" % 경로)
+        return []
+
+
 def 분류_정리(이름):
     """공백을 모두 지우고 별칭이면 대표 이름으로 바꾼다. 예: '영 어'→'영어', 'English'→'영어'"""
     이름 = "".join(이름.split())
     return 별칭.get(이름.lower(), 이름)
 
 
-def 읽기(경로):
-    """CSV 파일을 읽어 사전 목록으로 돌려준다."""
-    행들 = []
+def 수치_검사(원값, 최댓값):
+    """(정수, None) 또는 (None, 버린 이유)를 돌려준다."""
+    if 원값 is None or 원값.strip() == "":
+        return None, "수치가 비어 있음"
     try:
-        with open(경로, encoding="utf-8-sig") as f:
-            for 행 in csv.DictReader(f, skipinitialspace=True):
-                행들.append(행)
-    except FileNotFoundError:
-        print("파일을 찾을 수 없습니다: %s" % 경로)
-        return []
-    return 행들
+        값 = int(원값)
+    except ValueError:
+        return None, "숫자가 아님"
+    if 값 < 0 or 값 > 최댓값:
+        return None, "범위 밖"
+    return 값, None
 
 
 def 정제(행들, 설정):
     """쓸 수 없는 행을 걸러 내고 (날짜, 분류, 수치) 목록으로 바꾼다."""
     남김 = []
     버림 = {"수치가 비어 있음": 0, "숫자가 아님": 0, "범위 밖": 0}
-
     for 행 in 행들:
+        값, 이유 = 수치_검사(행[설정["수치열"]], 설정["최댓값"])
+        if 이유 is not None:
+            버림[이유] += 1
+            continue
         분류 = 분류_정리(행[설정["분류열"]])
-        원값 = 행[설정["수치열"]]
-
-        if 원값 is None or 원값.strip() == "":
-            버림["수치가 비어 있음"] += 1
-            continue
-
-        try:
-            값 = int(원값)
-        except ValueError:
-            버림["숫자가 아님"] += 1
-            continue
-
-        if 값 < 0 or 값 > 설정["최댓값"]:
-            버림["범위 밖"] += 1
-            continue
-
         남김.append((행[설정["날짜열"]], 분류, 값))
-
     return 남김, 버림
+
+
+def 집계(남김):
+    """분류별 합계 · 건수 · 최댓값과 전체 평균을 한 번에 계산한다. 행이 없으면 평균은 None."""
+    합계, 건수, 최대 = {}, {}, {}
+    for 날짜, 분류, 값 in 남김:
+        합계[분류] = 합계.get(분류, 0) + 값
+        건수[분류] = 건수.get(분류, 0) + 1
+        최대[분류] = max(최대.get(분류, 값), 값)
+    평균 = sum(합계.values()) / len(남김) if 남김 else None
+    return 합계, 건수, 최대, 평균
+
+
+def 표_출력(제목, 표, 단위):
+    """값이 큰 순서로 한 줄씩 찍는다."""
+    print()
+    print("[%s]" % 제목)
+    for 분류 in sorted(표, key=lambda k: -표[k]):
+        print("  %-12s %10s %s" % (분류, format(표[분류], ","), 단위))
 
 
 def 분석하고_출력하기(남김, 설정):
     """분류별 합계 · 건수 · 최댓값과 전체 평균을 화면에 찍는다."""
     단위 = 설정["단위"]
-
+    합계, 건수, 최대, 평균 = 집계(남김)
+    표_출력("분류별 합계", 합계, 단위)
+    표_출력("분류별 건수", 건수, "건")
+    표_출력("분류별 최댓값", 최대, 단위)
     print()
-    print("[분류별 합계]")
-    합계 = {}
-    for 날짜, 분류, 값 in 남김:
-        if 분류 not in 합계:
-            합계[분류] = 0
-        합계[분류] = 합계[분류] + 값
-    for 분류 in sorted(합계, key=lambda k: -합계[k]):
-        print("  %-12s %10s %s" % (분류, format(합계[분류], ","), 단위))
-
-    print()
-    print("[분류별 건수]")
-    건수 = {}
-    for 날짜, 분류, 값 in 남김:
-        if 분류 not in 건수:
-            건수[분류] = 0
-        건수[분류] = 건수[분류] + 1
-    for 분류 in sorted(건수, key=lambda k: -건수[k]):
-        print("  %-12s %10s 건" % (분류, format(건수[분류], ",")))
-
-    print()
-    print("[분류별 최댓값]")
-    최대 = {}
-    for 날짜, 분류, 값 in 남김:
-        if 분류 not in 최대:
-            최대[분류] = 값
-        if 값 > 최대[분류]:
-            최대[분류] = 값
-    for 분류 in sorted(최대, key=lambda k: -최대[k]):
-        print("  %-12s %10s %s" % (분류, format(최대[분류], ","), 단위))
-
-    print()
-    if len(남김) > 0:
-        전체합 = 0
-        for 날짜, 분류, 값 in 남김:
-            전체합 = 전체합 + 값
-        print("전체 평균: %.1f %s" % (전체합 / len(남김), 단위))
-    else:
+    if 평균 is None:
         print("전체 평균: 분석할 행이 없습니다")
+    else:
+        print("전체 평균: %.1f %s" % (평균, 단위))
 
 
 def main():
